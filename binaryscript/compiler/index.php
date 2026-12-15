@@ -1,208 +1,157 @@
 <?php
-require_once('lexer.php');
-require_once('binary.php');
-
-$DEFINE_FUNCTION_ARG = array(
-    'push', 'pop', 'call', 'goto', 'exec', 'mov'
-);
-
-$DEFINE_FUNCTION = array(
-    'push0', 'pop0', 'add', 'dec', 'mul', 'div', 'ret', 'pop1', 'push1'
-);
-
-$DEFINE_DATA = array(
-    'dd', 'db', 'dw', 'df'
-);
+require_once __DIR__ . '/lexer.php';
+require_once __DIR__ . '/binary.php';
 
 class Compiler
 {
-    private $bin = false;
+    private const FUNCTIONS_ARG = ['push', 'pop', 'call', 'goto', 'exec', 'mov'];
+    private const FUNCTIONS = ['push0', 'pop0', 'add', 'dec', 'mul', 'div', 'ret', 'pop1', 'push1'];
+    private const DATA = ['dd' => 'push32', 'dw' => 'push16', 'db' => 'push8', 'df' => 'pushfloat'];
 
     public function code($code)
     {
-        global $T_NAME, $T_TYPE, $DEFINE_FUNCTION_ARG, $DEFINE_FUNCTION, $DEFINE_DATA, $T_LINE;
-
-        $binary = array();
-        $lexer = new Lexer();
-        $bin = new Binary();
-
-        $lexer->cmd = CONVERT_ON;
-        $lexer->load($code);
-        $save_pointer_string = array();
-        $save_pointer_data_address = array();
-        $save_setter_address = array();
-
-        while ($lexer->current()) {
-            if (in_array($T_NAME, $DEFINE_FUNCTION_ARG)) {
-                $arg = array();
-                $type = array();
-                $i = 0;
-                $cmd = array_search($T_NAME, $DEFINE_FUNCTION_ARG) << 1;
-                $back_line = $T_LINE;
-
-                _next_:
-                $lexer->next();
-                $byte = $cmd << 3;
-                $save = $bin->ip;
-                $bin->push8(0);
-
-                if ($T_NAME == '%') {
-                    $lexer->next();
-                    $type = 0;
-                    $arg = (int)$T_NAME;
-                } elseif ($T_TYPE == DEC) {
-                    $type = 1;
-                    $len = $bin->pushfloat($T_NAME);
-                    $back = $bin->ip;
-                    $bin->ip = $save;
-                    $bin->push8($byte | $len | ($type << 2)); // (0->arg cmd|000->cmd|00->type|00->len)
-                    $bin->ip = $back;
-                    $lexer->next();
-                    continue;
-                } elseif ($T_TYPE == STR) {
-                    $type = 2;
-                    $save_pointer_string[$bin->ip] = $T_NAME;
-                    $arg = 0xFFFFFFFF;
-                } elseif ($T_TYPE == VRS) {
-                    $type = 3;
-                    $save_setter_address[$bin->ip] = array($T_NAME, $lexer->current());
-                    $arg = 0xFFFFFFFF;
-                }
-
-                $len = $bin->pushauto($arg) - 1;
-                $back = $bin->ip;
-                $bin->ip = $save;
-                $bin->push8($byte | $len | ($type << 2));
-                $bin->ip = $back;
-
-                $lexer->next();
-                if ($T_NAME == ',') {
-                    goto _next_;
-                }
-                continue;
-            }
-
-            if (in_array($T_NAME, $DEFINE_FUNCTION)) {
-                $cmd = array_search($T_NAME, $DEFINE_FUNCTION);
-                $bin->push8($cmd | (1 << 7));
-                $lexer->next();
-                continue;
-            }
-
-            if (in_array($T_NAME, $DEFINE_DATA)) {
-                $cmd = $T_NAME;
-
-                _next_1:
-                $lexer->next();
-
-                if ($T_TYPE == STR) {
-                    $lll = strlen($T_NAME);
-                    $iii = 0;
-
-                    while ($iii < $lll) {
-                        $s = ord($T_NAME[$iii++]);
-
-                        if ($cmd == 'dd') {
-                            $bin->push32($s);
-                        } elseif ($cmd == 'dw') {
-                            $bin->push16($s);
-                        } elseif ($cmd == 'db') {
-                            $bin->push8($s);
-                        } elseif ($cmd == 'df') {
-                            $bin->pushfloat((STRING)$s);
-                        }
-                    }
-
-                    goto _next_2;
-                }
-
-                if ($cmd == 'dd') {
-                    $bin->push32((int)$T_NAME);
-                } elseif ($cmd == 'dw') {
-                    $bin->push16((int)$T_NAME);
-                } elseif ($cmd == 'db') {
-                    $bin->push8((int)$T_NAME);
-                } elseif ($cmd == 'df') {
-                    $bin->pushfloat($T_NAME);
-                }
-
-                _next_2:
-                $lexer->next();
-
-                if ($T_NAME == ',') {
-                    goto _next_1;
-                }
-                continue;
-            } else {
-                $name = $T_NAME;
-
-                if ($name == 'def') {
-                    $lexer->next();
-                    $lexer->next();
-                    $lexer->next();
-                    continue;
-                }
-
-                $lexer->next();
-
-                if ($T_NAME == ':') {
-                    if (array_key_exists($name, $save_pointer_data_address)) {
-                        echo 'Ошибка на линии '.$T_LINE.'. Метка '.$name.' - уже определена!!!';
-                        return false;
-                    }
-
-                    $save_pointer_data_address[$name] = $bin->ip;
-                    $lexer->next();
-                    continue;
-                } else {
-                    $lexer->back();
-                }
-                
-                echo 'Ошибка на линии '.$T_LINE.'. Функция '.$T_NAME.' - не найдена!!!';
-                return false;
-            }
+        try {
+            return $this->assemble($code);
+        } catch (InvalidArgumentException $error) {
+            echo $error->getMessage(), PHP_EOL;
+            return false;
         }
-
-        foreach ($save_setter_address as $adr => $value) {
-            if (!array_key_exists($value[0], $save_pointer_data_address)) {
-                echo 'Ошибка на линии '.$value[1].'. Метка '.$value[0].' - не определена!!!';
-                return false;
-            }
-
-            $back = $bin->ip;
-            $bin->ip = $adr;
-            $bin->push32($save_pointer_data_address[$value[0]]);
-            $bin->ip = $back;
-        }
-
-        foreach ($save_pointer_string as $adr => $value) {
-            $cur = $bin->ip;
-            $bin->write($value.chr(0));
-            $back = $bin->ip;
-            $bin->ip = $adr;
-            $bin->push32($cur);
-            $bin->ip = $back;
-        }
-
-        if ($this->bin) {
-            return $this->convbin($bin->data);
-        }
-
-        return $bin->data;
     }
 
-    private function convbin($a)
+    private function assemble(string $code): array
     {
-        if (!$a) {
-            return '';
+        $tokens = (new Lexer())->load($code);
+        $bin = new Binary();
+        $labels = $strings = $references = [];
+        $cursor = 0;
+
+        while ($tokens[$cursor][0] !== 'end') {
+            [$kind, $name, $line] = $tokens[$cursor++];
+            if ($kind !== 'identifier') {
+                throw new InvalidArgumentException("Expected instruction or label on line $line");
+            }
+            if ($tokens[$cursor][0] === ':' && $tokens[$cursor][2] === $line) {
+                if (isset($labels[$name])) {
+                    throw new InvalidArgumentException("Duplicate label $name on line $line");
+                }
+                $labels[$name] = $bin->position();
+                ++$cursor;
+                continue;
+            }
+            if (($opcode = array_search($name, self::FUNCTIONS, true)) !== false) {
+                $bin->push8(0x80 | $opcode);
+                continue;
+            }
+            $opcode = array_search($name, self::FUNCTIONS_ARG, true);
+            $writer = self::DATA[$name] ?? null;
+            if ($opcode === false && $writer === null) {
+                throw new InvalidArgumentException("Unknown instruction $name on line $line");
+            }
+
+            $more = true;
+            while ($more) {
+                [$kind, $value, $valueLine] = $tokens[$cursor++];
+                if ($valueLine !== $line || $kind === 'end') {
+                    throw new InvalidArgumentException("Missing operand for $name on line $line");
+                }
+                if ($writer !== null) {
+                    $more = $tokens[$cursor][0] === ',' && $tokens[$cursor][2] === $line;
+                    if ($more) {
+                        ++$cursor;
+                    }
+                    if ($kind === 'string') {
+                        for ($i = 0; $i < strlen($value); ++$i) {
+                            $byte = ord($value[$i]);
+                            $bin->$writer($writer === 'pushfloat' ? (string) $byte : $byte);
+                        }
+                    } elseif ($kind === 'number') {
+                        if ($writer === 'pushfloat') {
+                            $bin->pushfloat(self::decimal($value, $line));
+                        } else {
+                            $bin->$writer(self::integer($value, $line));
+                        }
+                    } else {
+                        throw new InvalidArgumentException("Invalid data for $name on line $line");
+                    }
+                    continue;
+                }
+
+                $position = $bin->position();
+                $bin->push8(0);
+                if (($name === 'call' || $name === 'goto') && $kind !== 'identifier') {
+                    throw new InvalidArgumentException("Expected label for $name on line $line");
+                }
+                if ($kind === '%') {
+                    [$numberKind, $number, $numberLine] = $tokens[$cursor++];
+                    if ($numberKind !== 'number' || $numberLine !== $line) {
+                        throw new InvalidArgumentException("Expected register number on line $line");
+                    }
+                    $number = self::integer($number, $line);
+                    if ($number < 0 || $number > 1023) {
+                        throw new InvalidArgumentException("Register out of range on line $line");
+                    }
+                    $operand = $bin->pushauto($number) - 1;
+                } elseif ($kind === 'number') {
+                    $operand = 4 | $bin->pushfloat(self::decimal($value, $line));
+                } elseif ($kind === 'string') {
+                    $strings[$bin->position()] = $value;
+                    $bin->push32(0);
+                    $operand = 11;
+                } elseif ($kind === 'identifier') {
+                    $references[$bin->position()] = [$value, $line];
+                    $bin->push32(0);
+                    $operand = 15;
+                } else {
+                    throw new InvalidArgumentException("Invalid operand for $name on line $line");
+                }
+                $bin->patch8($position, ($opcode << 4) | $operand);
+                $more = $tokens[$cursor][0] === ',' && $tokens[$cursor][2] === $line;
+                if ($more) {
+                    ++$cursor;
+                }
+            }
         }
 
-        $b = '';
-        foreach ($a as $k => $v) {
-            $b .= chr($v);
+        foreach ($references as $address => [$label, $line]) {
+            if (!isset($labels[$label])) {
+                throw new InvalidArgumentException("Undefined label $label on line $line");
+            }
+            $bin->patch32($address, $labels[$label]);
         }
+        foreach ($strings as $address => $text) {
+            $bin->patch32($address, $bin->position());
+            $bin->write($text . "\0");
+        }
+        return $bin->bytes();
+    }
 
-        return $b;
+    private static function integer(string $value, int $line): int
+    {
+        if (str_contains($value, '.')) {
+            throw new InvalidArgumentException("Expected integer on line $line");
+        }
+        $negative = str_starts_with($value, '-');
+        if ($negative) {
+            $value = substr($value, 1);
+        }
+        $prefix = strtolower(substr($value, 0, 2));
+        $number = match ($prefix) {
+            '0x' => hexdec(substr($value, 2)),
+            '0b' => bindec(substr($value, 2)),
+            default => (float) $value,
+        };
+        if ($number > ($negative ? 0x80000000 : 0xffffffff)) {
+            throw new InvalidArgumentException("Integer out of range on line $line");
+        }
+        return ($negative ? -1 : 1) * (int) $number;
+    }
+
+    private static function decimal(string $value, int $line): string
+    {
+        return str_starts_with(strtolower(ltrim($value, '-')), '0x')
+            || str_starts_with(strtolower(ltrim($value, '-')), '0b')
+            ? (string) self::integer($value, $line)
+            : $value;
     }
 
     public function lzw_encode($data)
@@ -233,5 +182,11 @@ class Compiler
     }
 }
 
-$asm = new compiler();
-print_r($asm->code("goto main\r\nmain:"));
+if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+    $asm = new Compiler();
+    $result = $asm->code("goto main\r\nmain:");
+    if ($result === false) {
+        exit(1);
+    }
+    print_r($result);
+}

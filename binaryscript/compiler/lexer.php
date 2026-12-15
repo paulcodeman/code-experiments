@@ -1,160 +1,71 @@
 <?php
-class Lexer {
-    private $data;
-    private $length;
-    private $index;
-    private $token;
-    private $type;
-    private $lineNumber;
-    private $lineIndices;
-    private $keywords;
-    
-    public function __construct() {
-        $this->keywords = [
-            'END' => 0,
-            'DEC' => 1,
-            'STR' => 2,
-            'FNC' => 3,
-            'VRS' => 4,
-            'IND' => 5,
-            'RGS' => 6,
-            'CMN_LINE' => 7,
-            'CMN_TEXT' => 8,
-            'COMENT_ON' => 1,
-            'CONVERT_ON' => 2
-        ];
-    }
-    
-    public function load($code) {
-        $this->data = $code . ' ';
-        $this->length = strlen($code);
-        $this->index = -1;
-        $this->token = '';
-        $this->type = null;
-        $this->lineNumber = 1;
-        $this->lineIndices = [];
-        $this->lineIndices[] = $this->lineNumber;
+
+class Lexer
+{
+    /** Tokens are [kind, value, source line]. */
+    public function load(string $code): array
+    {
         $tokens = [];
-        $i = -1;
-        $this->next();
-        while ($this->type !== 'END') {
-            $tokens[++$i] = [$this->token, $this->type, $this->currentLine()];
-            $this->next();
+        $line = 1;
+        $length = strlen($code);
+        for ($offset = 0; $offset < $length;) {
+            $char = $code[$offset];
+            if (preg_match('/\G(?:[ \t\f\v]+|\r\n|[\r\n])/A', $code, $m, 0, $offset)) {
+                if ($char === "\r" || $char === "\n") {
+                    ++$line;
+                }
+                $offset += strlen($m[0]);
+                continue;
+            }
+            if (preg_match('~\G//[^\r\n]*~A', $code, $m, 0, $offset)) {
+                $offset += strlen($m[0]);
+                continue;
+            }
+            if (substr($code, $offset, 2) === '/*') {
+                $end = strpos($code, '*/', $offset + 2);
+                if ($end === false) {
+                    throw new InvalidArgumentException("Unterminated comment on line $line");
+                }
+                $line += preg_match_all('/\r\n|[\r\n]/', substr($code, $offset, $end + 2 - $offset));
+                $offset = $end + 2;
+                continue;
+            }
+            if ($char === '"' || $char === "'") {
+                $start = ++$offset;
+                while ($offset < $length && $code[$offset] !== $char
+                    && $code[$offset] !== "\r" && $code[$offset] !== "\n") {
+                    // Preserve escape bytes as in the assembly source.
+                    if ($code[$offset] === '\\' && $offset + 1 < $length
+                        && $code[$offset + 1] !== "\r" && $code[$offset + 1] !== "\n") {
+                        ++$offset;
+                    }
+                    ++$offset;
+                }
+                if ($offset === $length || $code[$offset] !== $char) {
+                    throw new InvalidArgumentException("Unterminated string on line $line");
+                }
+                $tokens[] = ['string', substr($code, $start, $offset - $start), $line];
+                ++$offset;
+                continue;
+            }
+            if (preg_match('/\G-?(?:0[xX][0-9A-Fa-f]+|0[bB][01]+|[0-9]+(?:\.[0-9]+)?)(?![A-Za-z0-9_.])/A', $code, $m, 0, $offset)) {
+                $tokens[] = ['number', $m[0], $line];
+                $offset += strlen($m[0]);
+                continue;
+            }
+            if (preg_match('/\G[A-Za-z_][A-Za-z0-9_]*/A', $code, $m, 0, $offset)) {
+                $tokens[] = ['identifier', $m[0], $line];
+                $offset += strlen($m[0]);
+                continue;
+            }
+            if (str_contains(':,%', $char)) {
+                $tokens[] = [$char, $char, $line];
+                ++$offset;
+                continue;
+            }
+            throw new InvalidArgumentException("Unexpected token on line $line");
         }
-        $tokens[++$i] = [null, 0, $this->currentLine()];
+        $tokens[] = ['end', null, $line];
         return $tokens;
-    }
-    
-    public function next() {
-        if (++$this->index >= count($this->lineIndices)) {
-            --$this->index;
-        }
-        $token = $this->getTokenInfo();
-        $this->token = $token['name'];
-        $this->type = $token['type'];
-        return $this->type;
-    }
-    
-    public function expectCurrent($s) {
-        $this->current();
-        return $this->token === $s;
-    }
-    
-    public function expectNext($s) {
-        $this->next();
-        if ($this->token === $s) {
-            return true;
-        }
-        $this->back();
-        return false;
-    }
-    
-    public function expectBack($s) {
-        $this->back();
-        if ($this->token === $s) {
-            return true;
-        }
-        $this->next();
-        return false;
-    }
-    
-    public function back() {
-        if (--$this->index < 0) {
-            $this->index = 0;
-        }
-        $token = $this->getTokenInfo();
-        $this->token = $token['name'];
-        $this->type = $token['type'];
-        return $this->type;
-    }
-    
-    public function current() {
-        if ($this->index < 0) {
-            $this->index = 0;
-        }
-        $token = $this->getTokenInfo();
-        $this->token = $token['name'];
-        $this->type = $token['type'];
-        return $this->type;
-    }
-    
-    public function currentLine() {
-        return $this->lineIndices[$this->index];
-    }
-    
-    public function backLine() {
-        if (--$this->index < 0) {
-            ++$this->index;
-        }
-        return $this->lineIndices[$this->index];
-    }
-    
-    public function nextLine() {
-        if (++$this->index >= count($this->lineIndices)) {
-            --$this->index;
-        }
-        return $this->lineIndices[$this->index];
-    }
-    
-    private function getTokenInfo() {
-        $char = $this->data[$this->index];
-        if ($char === ' ') {
-            return $this->getTokenInfo();
-        }
-        $isAlpha = ctype_alpha($char);
-        $isNumeric = ctype_digit($char);
-        if ($isAlpha) {
-            return $this->getAlphaTokenInfo();
-        } elseif ($isNumeric) {
-            return $this->getNumericTokenInfo();
-        } else {
-            return $this->getSymbolTokenInfo();
-        }
-    }
-    
-    private function getAlphaTokenInfo() {
-        $token = '';
-        while ($this->index < $this->length && ctype_alnum($this->data[$this->index])) {
-            $token .= $this->data[$this->index];
-            $this->index++;
-        }
-        $type = $this->keywords[$token] ?? 9;
-        return ['name' => $token, 'type' => $type];
-    }
-    
-    private function getNumericTokenInfo() {
-        $token = '';
-        while ($this->index < $this->length && ctype_digit($this->data[$this->index])) {
-            $token .= $this->data[$this->index];
-            $this->index++;
-        }
-        return ['name' => $token, 'type' => 10];
-    }
-    
-    private function getSymbolTokenInfo() {
-        $token = $this->data[$this->index];
-        $this->index++;
-        $type = $this->keywords[$token] ?? 11;
-        return ['name' => $token, 'type' => $type];
     }
 }

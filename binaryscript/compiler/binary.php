@@ -4,6 +4,28 @@ class Binary
     private $data = [];
     private $ip = 0;
 
+    public function position(): int
+    {
+        return $this->ip;
+    }
+
+    public function bytes(): array
+    {
+        return $this->data;
+    }
+
+    public function patch8(int $offset, int $value): void
+    {
+        $this->data[$offset] = $value & 0xFF;
+    }
+
+    public function patch32(int $offset, int $value): void
+    {
+        for ($shift = 0; $shift < 32; $shift += 8) {
+            $this->patch8($offset++, $value >> $shift);
+        }
+    }
+
     public function lendec($d)
     {
         $l = 1;
@@ -162,6 +184,9 @@ class Binary
             $ss = 1;
         }
 
+        if ($por > 63 || (float) $new_dec > 0xffffffff) {
+            throw new InvalidArgumentException('Decimal exceeds bytecode range');
+        }
         $new_dec = (int)$new_dec;
         if ($new_dec) {
             $this->data[$this->ip++] = ($sss << 7) | ($ss << 6) | ($por);
