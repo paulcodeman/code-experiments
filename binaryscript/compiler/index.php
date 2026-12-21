@@ -49,6 +49,7 @@ class Compiler
             }
 
             $more = true;
+            $operandCount = 0;
             while ($more) {
                 [$kind, $value, $valueLine] = $tokens[$cursor++];
                 if ($valueLine !== $line || $kind === 'end') {
@@ -76,6 +77,15 @@ class Compiler
                     continue;
                 }
 
+                if ($name === 'mov') {
+                    if ($operandCount >= 2) {
+                        throw new InvalidArgumentException("Expected exactly two operands for mov on line $line");
+                    }
+                    if ($operandCount === 0 && $kind !== '%') {
+                        throw new InvalidArgumentException("Expected destination register for mov on line $line");
+                    }
+                }
+                ++$operandCount;
                 $position = $bin->position();
                 $bin->push8(0);
                 if (($name === 'call' || $name === 'goto') && $kind !== 'identifier') {
@@ -109,6 +119,9 @@ class Compiler
                 if ($more) {
                     ++$cursor;
                 }
+            }
+            if ($name === 'mov' && $operandCount !== 2) {
+                throw new InvalidArgumentException("Expected exactly two operands for mov on line $line");
             }
         }
 

@@ -18,6 +18,8 @@ $positive = [
     ['call here here: ret', [0x2f, 5, 0, 0, 0, 0x86]],
     ['mov %3, -1.25', [0x50, 3, 0x54, 0xc2, 125]],
     ['mov %256, %0', [0x51, 0, 1, 0x50, 0]],
+    ["mov %3, here\nhere: ret", [0x50, 3, 0x5f, 7, 0, 0, 0, 0x86]],
+    ['mov %1, "A"', [0x50, 1, 0x5b, 7, 0, 0, 0, 65, 0]],
     ['push "AB" ret', [0x0b, 6, 0, 0, 0, 0x86, 65, 66, 0]],
     ["db 0xff, 'AB', -1\ndw 0b100000000\ndd 0x10203040\ndf 1000, 0", [255, 65, 66, 255, 0, 1, 0x40, 0x30, 0x20, 0x10, 3, 1, 0, 0]],
     ["label: ret\ngoto label", [0x86, 0x3f, 0, 0, 0, 0]],
@@ -29,6 +31,13 @@ foreach ($positive as [$source, $bytes]) {
 }
 
 $negative = [
+    ['mov %1', 'Expected exactly two operands for mov on line 1'],
+    ['mov %1, 7, 9', 'Expected exactly two operands for mov on line 1'],
+    ['mov 3, 7', 'Expected destination register for mov on line 1'],
+    ['mov "target", %1', 'Expected destination register for mov on line 1'],
+    ["mov target, 7\ntarget: ret", 'Expected destination register for mov on line 1'],
+    ["ret\nmov %1\nmov %2, 7", 'Expected exactly two operands for mov on line 2'],
+    ['mov %1,', 'Missing operand for mov on line 1'],
     ["// comment\r\n goto absent", 'Undefined label absent on line 2'],
     ["a:\na:", 'Duplicate label a on line 2'],
     ['goto', 'Missing operand'],
