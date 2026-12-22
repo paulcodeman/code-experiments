@@ -6,7 +6,6 @@
 		return false;
 	}
 	var exec_api = _BS_api_exec_functions;
-	_BS_api_exec_functions = undefined;
 	
 	if(typeof _BS_api_1_functions=='undefined')
 	{
